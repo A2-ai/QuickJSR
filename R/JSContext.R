@@ -113,7 +113,23 @@ get_ref <- NULL
 eval <- NULL
 eval_ref <- NULL
 
-new_JSContext <- function(stack_size = NULL, profile = c("host", "standard", "bare")) {
+# A positive number, or 0 for no limit
+check_limit <- function(x, name) {
+  if (is.null(x)) {
+    return(0)
+  }
+  if (!is.numeric(x) || length(x) != 1 || is.na(x) || x <= 0) {
+    stop("`", name, "` must be a single positive number", call. = FALSE)
+  }
+  as.double(x)
+}
+
+new_JSContext <- function(
+  stack_size = NULL,
+  profile = c("host", "standard", "bare"),
+  timeout = NULL,
+  memory_limit = NULL
+) {
   stack_size_int <- ifelse(is.null(stack_size), -1, stack_size)
   profile <- match.arg(profile)
   profile_id <- switch(profile, bare = 0L, standard = 1L, host = 2L)
@@ -121,7 +137,10 @@ new_JSContext <- function(stack_size = NULL, profile = c("host", "standard", "ba
   # freeing always happens in the correct order (context before runtime)
   # regardless of R's garbage collection order.
   ContextList <- list(
-    context = qjs_context(stack_size_int, profile_id),
+    context = qjs_context(
+      stack_size_int, profile_id, check_limit(timeout, "timeout"),
+      check_limit(memory_limit, "memory_limit")
+    ),
     profile = profile
   )
 

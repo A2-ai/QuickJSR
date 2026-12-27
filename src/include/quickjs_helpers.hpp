@@ -57,6 +57,7 @@ namespace quickjsr {
 
     uint8_t* raw_buffer = js_load_file(ctx, &buf_len, filename);
     if (!raw_buffer) {
+      if (JS_HasException(ctx)) stop_js_exception(ctx);
       cpp11::stop("Could not load '%s'\n", filename);
     }
     auto free_buffer = [ctx](uint8_t* buffer) { js_free(ctx, buffer); };

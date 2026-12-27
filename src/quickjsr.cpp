@@ -4,6 +4,7 @@
 #include <quickjs_helpers.hpp>
 #include <quickjsr.hpp>
 #include <algorithm>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -116,7 +117,7 @@ JsonRuntimeContext& json_runtime_context() {
     state.rt = nullptr;
     cpp11::stop("Could not create QuickJS context");
   }
-  state.control.attach(state.ctx);
+  state.control.attach(state.ctx, 0, 0);
   return state;
 }
 
@@ -201,7 +202,8 @@ quickjsr::JSValueRefData* get_regular_value_ref(SEXP x) {
 }
 
 extern "C" {
-  SEXP qjs_context_(SEXP stack_size_, SEXP profile_) {
+  SEXP qjs_context_(SEXP stack_size_, SEXP profile_, SEXP timeout_,
+                    SEXP memory_limit_) {
     BEGIN_CPP11
     int stack_size;
     if (Rf_isInteger(stack_size_)) {
@@ -227,7 +229,11 @@ extern "C" {
     if (!ctx) cpp11::stop("Could not create QuickJS context");
     ContextXPtr handle(new QjsRuntimeContext{ctx, rt, has_std_handlers, {}, {}});
     guard.release();
-    handle->control.attach(ctx);
+    double memory_limit = Rf_asReal(memory_limit_);
+    if (memory_limit >= static_cast<double>(SIZE_MAX)) memory_limit = 0;
+    handle->control.attach(
+      ctx, Rf_asReal(timeout_), static_cast<size_t>(memory_limit)
+    );
 
     return cpp11::as_sexp(handle);
     END_CPP11
@@ -236,6 +242,7 @@ extern "C" {
   SEXP qjs_source_(SEXP ctx_ptr_, SEXP input_, SEXP is_file_) {
     BEGIN_CPP11
     ContextXPtr ctx(ctx_ptr_);
+    quickjsr::ScriptScope scope(ctx->ctx);
     int ret;
     const char* input = Rf_translateCharUTF8(STRING_ELT(input_, 0));
     if (!Rf_isLogical(is_file_)) {
@@ -270,6 +277,7 @@ extern "C" {
   SEXP qjs_call_(SEXP ctx_ptr_, SEXP fun_name_, SEXP args_list_) {
     BEGIN_CPP11
     ContextXPtr ctx(ctx_ptr_);
+    quickjsr::ScriptScope scope(ctx->ctx);
 
     R_xlen_t n_args = Rf_xlength(args_list_);
     ScopedJSValues args(ctx->ctx);
@@ -302,6 +310,7 @@ extern "C" {
   SEXP qjs_call_ref_(SEXP ctx_ptr_, SEXP fun_name_, SEXP args_list_) {
     BEGIN_CPP11
     ContextXPtr ctx(ctx_ptr_);
+    quickjsr::ScriptScope scope(ctx->ctx);
     R_xlen_t n_args = Rf_xlength(args_list_);
     ScopedJSValues args(ctx->ctx);
     args.values.reserve(static_cast<size_t>(n_args));
@@ -337,6 +346,7 @@ extern "C" {
   SEXP qjs_get_(SEXP ctx_ptr_, SEXP js_obj_name) {
     BEGIN_CPP11
     ContextXPtr ctx(ctx_ptr_);
+    quickjsr::ScriptScope scope(ctx->ctx);
     ScopedJSValue global(ctx->ctx, JS_GetGlobalObject(ctx->ctx));
     ScopedJSValue result(
       ctx->ctx,
@@ -351,6 +361,7 @@ extern "C" {
   SEXP qjs_get_ref_(SEXP ctx_ptr_, SEXP js_obj_name) {
     BEGIN_CPP11
     ContextXPtr ctx(ctx_ptr_);
+    quickjsr::ScriptScope scope(ctx->ctx);
     ScopedJSValue global(ctx->ctx, JS_GetGlobalObject(ctx->ctx));
     JSValue receiver_value = JS_UNDEFINED;
     ScopedJSValue result(
@@ -371,6 +382,7 @@ extern "C" {
   SEXP qjs_context_eval_(SEXP ctx_ptr_, SEXP code_) {
     BEGIN_CPP11
     ContextXPtr ctx(ctx_ptr_);
+    quickjsr::ScriptScope scope(ctx->ctx);
     const char* code = Rf_translateCharUTF8(STRING_ELT(code_, 0));
     ScopedJSValue result(
       ctx->ctx,
@@ -383,6 +395,7 @@ extern "C" {
   SEXP qjs_eval_ref_(SEXP ctx_ptr_, SEXP code_) {
     BEGIN_CPP11
     ContextXPtr ctx(ctx_ptr_);
+    quickjsr::ScriptScope scope(ctx->ctx);
     const char* code = Rf_translateCharUTF8(STRING_ELT(code_, 0));
     ScopedJSValue result(
       ctx->ctx,
@@ -418,6 +431,7 @@ extern "C" {
   SEXP qjs_script_run_(SEXP script_) {
     BEGIN_CPP11
     quickjsr::JSValueRefData* script = get_compiled_script(script_);
+    quickjsr::ScriptScope scope(script->ctx);
     ScopedJSValue bytecode(script->ctx, JS_DupValue(script->ctx, script->value));
     ScopedJSValue result(
       script->ctx, JS_EvalFunction(script->ctx, bytecode.release())
@@ -429,6 +443,7 @@ extern "C" {
   SEXP qjs_script_run_ref_(SEXP script_) {
     BEGIN_CPP11
     quickjsr::JSValueRefData* script = get_compiled_script(script_);
+    quickjsr::ScriptScope scope(script->ctx);
     ScopedJSValue bytecode(script->ctx, JS_DupValue(script->ctx, script->value));
     ScopedJSValue result(
       script->ctx, JS_EvalFunction(script->ctx, bytecode.release())
@@ -446,6 +461,7 @@ extern "C" {
   SEXP qjs_value_ref_get_(SEXP ref_ptr_, SEXP name_) {
     BEGIN_CPP11
     quickjsr::JSValueRefData* ref = get_regular_value_ref(ref_ptr_);
+    quickjsr::ScriptScope scope(ref->ctx);
     ContextXPtr owner(R_ExternalPtrProtected(ref_ptr_));
     JSValue receiver_value = JS_UNDEFINED;
     ScopedJSValue result(
@@ -466,6 +482,7 @@ extern "C" {
   SEXP qjs_value_ref_call_(SEXP ref_ptr_, SEXP args_list_) {
     BEGIN_CPP11
     quickjsr::JSValueRefData* ref = get_regular_value_ref(ref_ptr_);
+    quickjsr::ScriptScope scope(ref->ctx);
     R_xlen_t n_args = Rf_xlength(args_list_);
     ScopedJSValues args(ref->ctx);
     args.values.reserve(static_cast<size_t>(n_args));
@@ -487,6 +504,7 @@ extern "C" {
   SEXP qjs_value_ref_to_r_(SEXP ref_ptr_) {
     BEGIN_CPP11
     quickjsr::JSValueRefData* ref = get_regular_value_ref(ref_ptr_);
+    quickjsr::ScriptScope scope(ref->ctx);
     return quickjsr::JSValue_to_SEXP(ref->ctx, ref->value);
     END_CPP11
   }
@@ -494,6 +512,7 @@ extern "C" {
   SEXP qjs_assign_(SEXP ctx_ptr_, SEXP js_obj_name_, SEXP value_) {
     BEGIN_CPP11
     ContextXPtr ctx(ctx_ptr_);
+    quickjsr::ScriptScope scope(ctx->ctx);
     ScopedJSValue value(ctx->ctx, quickjsr::SEXP_to_JSValue(ctx->ctx, value_, true));
     ScopedJSValue global(ctx->ctx, JS_GetGlobalObject(ctx->ctx));
     int result = ctx->set_property(
@@ -517,7 +536,8 @@ extern "C" {
     JSContext* rt_ctx = quickjsr::JS_NewCustomContext(rt);
     guard.ctx = rt_ctx;
     if (!rt_ctx) cpp11::stop("Could not create QuickJS context");
-    control.attach(rt_ctx);
+    control.attach(rt_ctx, 0, 0);
+    quickjsr::ScriptScope scope(rt_ctx);
 
     ScopedJSValue value(
       rt_ctx,
@@ -530,6 +550,7 @@ extern "C" {
   SEXP to_json_(SEXP arg_, SEXP auto_unbox_) {
     BEGIN_CPP11
     JSContext* rt_ctx = json_runtime_context().ctx;
+    quickjsr::ScriptScope scope(rt_ctx);
 
     ScopedJSValue arg(
       rt_ctx,
@@ -553,6 +574,7 @@ extern "C" {
   SEXP from_json_(SEXP json_) {
     BEGIN_CPP11
     JSContext* rt_ctx = json_runtime_context().ctx;
+    quickjsr::ScriptScope scope(rt_ctx);
 
     const char* json = Rf_translateCharUTF8(STRING_ELT(json_, 0));
     ScopedJSValue result(rt_ctx, JS_ParseJSON(rt_ctx, json, strlen(json), "<input>"));
