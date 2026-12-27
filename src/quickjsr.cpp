@@ -201,6 +201,35 @@ quickjsr::JSValueRefData* get_regular_value_ref(SEXP x) {
   return quickjsr::get_value_ref(x);
 }
 
+// Runs the callbacks that promises have queued, unless a script is still
+// waiting for this call: JavaScript runs them only when no other code does.
+void run_promise_jobs(JSContext* ctx) {
+  if (quickjsr::ScriptControl::get(ctx)->is_nested()) return;
+  JSContext* job_ctx = ctx;
+  int status;
+  do {
+    status = JS_ExecutePendingJob(JS_GetRuntime(ctx), &job_ctx);
+  } while (status > 0);
+  if (status < 0) quickjsr::stop_js_exception(job_ctx);
+}
+
+// Converts a script's result to R, waiting for it if it is a promise
+SEXP result_to_SEXP(JSContext* ctx, JSValue result) {
+  if (JS_IsException(result)) quickjsr::stop_js_exception(ctx);
+  run_promise_jobs(ctx);
+  if (!JS_IsPromise(result)) return quickjsr::JSValue_to_SEXP(ctx, result);
+  JSPromiseStateEnum state = JS_PromiseState(ctx, result);
+  if (state == JS_PROMISE_PENDING) {
+    cpp11::stop("JavaScript returned a promise that has not settled");
+  }
+  ScopedJSValue value(ctx, JS_PromiseResult(ctx, result));
+  if (state == JS_PROMISE_REJECTED) {
+    JS_Throw(ctx, value.release());
+    quickjsr::stop_js_exception(ctx);
+  }
+  return quickjsr::JSValue_to_SEXP(ctx, value.get());
+}
+
 extern "C" {
   SEXP qjs_context_(SEXP stack_size_, SEXP profile_, SEXP timeout_,
                     SEXP memory_limit_) {
@@ -253,6 +282,7 @@ extern "C" {
     } else {
       ret = quickjsr::eval_buf(ctx->ctx, input, strlen(input), "<input>", JS_EVAL_TYPE_GLOBAL);
     }
+    run_promise_jobs(ctx->ctx);
     return cpp11::as_sexp(!ret);
     END_CPP11
   }
@@ -303,7 +333,7 @@ extern "C" {
       ctx->ctx,
       JS_Call(ctx->ctx, fun.get(), receiver.get(), args.size(), args.data())
     );
-    return quickjsr::JSValue_to_SEXP(ctx->ctx, result.get());
+    return result_to_SEXP(ctx->ctx, result.get());
     END_CPP11
   }
 
@@ -338,6 +368,7 @@ extern "C" {
     if (JS_IsException(result.get())) {
       return quickjsr::JSValue_to_SEXP(ctx->ctx, result.get());
     }
+    run_promise_jobs(ctx->ctx);
     ScopedJSValue result_receiver(ctx->ctx, JS_UNDEFINED);
     return make_value_ref(ctx_ptr_, ctx->ctx, result, result_receiver);
     END_CPP11
@@ -388,7 +419,7 @@ extern "C" {
       ctx->ctx,
       JS_Eval(ctx->ctx, code, strlen(code), "<input>", JS_EVAL_TYPE_GLOBAL)
     );
-    return quickjsr::JSValue_to_SEXP(ctx->ctx, result.get());
+    return result_to_SEXP(ctx->ctx, result.get());
     END_CPP11
   }
 
@@ -404,6 +435,7 @@ extern "C" {
     if (JS_IsException(result.get())) {
       return quickjsr::JSValue_to_SEXP(ctx->ctx, result.get());
     }
+    run_promise_jobs(ctx->ctx);
     ScopedJSValue receiver(ctx->ctx, JS_UNDEFINED);
     return make_value_ref(ctx_ptr_, ctx->ctx, result, receiver);
     END_CPP11
@@ -436,7 +468,7 @@ extern "C" {
     ScopedJSValue result(
       script->ctx, JS_EvalFunction(script->ctx, bytecode.release())
     );
-    return quickjsr::JSValue_to_SEXP(script->ctx, result.get());
+    return result_to_SEXP(script->ctx, result.get());
     END_CPP11
   }
 
@@ -451,6 +483,7 @@ extern "C" {
     if (JS_IsException(result.get())) {
       return quickjsr::JSValue_to_SEXP(script->ctx, result.get());
     }
+    run_promise_jobs(script->ctx);
     ScopedJSValue receiver(script->ctx, JS_UNDEFINED);
     return make_value_ref(
       R_ExternalPtrProtected(script_), script->ctx, result, receiver
@@ -496,6 +529,7 @@ extern "C" {
     if (JS_IsException(result.get())) {
       return quickjsr::JSValue_to_SEXP(ref->ctx, result.get());
     }
+    run_promise_jobs(ref->ctx);
     ScopedJSValue receiver(ref->ctx, JS_UNDEFINED);
     return make_value_ref(R_ExternalPtrProtected(ref_ptr_), ref->ctx, result, receiver);
     END_CPP11
@@ -505,7 +539,7 @@ extern "C" {
     BEGIN_CPP11
     quickjsr::JSValueRefData* ref = get_regular_value_ref(ref_ptr_);
     quickjsr::ScriptScope scope(ref->ctx);
-    return quickjsr::JSValue_to_SEXP(ref->ctx, ref->value);
+    return result_to_SEXP(ref->ctx, ref->value);
     END_CPP11
   }
 
@@ -543,7 +577,7 @@ extern "C" {
       rt_ctx,
       JS_Eval(rt_ctx, eval_string, strlen(eval_string), "<input>", JS_EVAL_TYPE_GLOBAL)
     );
-    return quickjsr::JSValue_to_SEXP(rt_ctx, value.get());
+    return result_to_SEXP(rt_ctx, value.get());
     END_CPP11
   }
 

@@ -42,6 +42,13 @@ namespace quickjsr {
     } else {
       val = JS_Eval(ctx, buf, buf_len, filename, eval_flags);
     }
+    // A module evaluates to a promise, which holds any error it raised
+    if (JS_IsPromise(val) && JS_PromiseState(ctx, val) == JS_PROMISE_REJECTED &&
+        (eval_flags & JS_EVAL_TYPE_MASK) == JS_EVAL_TYPE_MODULE) {
+      JS_Throw(ctx, JS_PromiseResult(ctx, val));
+      JS_FreeValue(ctx, val);
+      val = JS_EXCEPTION;
+    }
     if (JS_IsException(val)) {
       stop_js_exception(ctx);
     } else {

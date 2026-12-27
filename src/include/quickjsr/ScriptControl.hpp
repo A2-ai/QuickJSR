@@ -38,6 +38,8 @@ namespace quickjsr {
     }
 
     bool has_memory_limit() const { return memory_limit_ > 0; }
+    // Whether a script is waiting for an R callback that made this call
+    bool is_nested() const { return depth_ > 1; }
 
     // Runs the body of a native function that scripts call and that uses R.
     // Returns `failure`, with a JavaScript exception pending, if it fails.
