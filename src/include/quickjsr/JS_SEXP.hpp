@@ -6,6 +6,7 @@
 #include <quickjsr/JSValue_to_SEXP.hpp>
 #include <quickjsr/MaskedTypedArray.hpp>
 #include <quickjsr/RVectorView.hpp>
+#include <quickjsr/ScriptControl.hpp>
 #include <climits>
 #include <cmath>
 #include <iterator>
@@ -100,7 +101,7 @@ namespace quickjsr {
     js_sexp_finalizer
   };
 
-  static JSValue js_renv_get_property(JSContext *ctx, JSValueConst this_val, JSAtom atom, JSValueConst receiver) {
+  inline JSValue get_r_binding(JSContext *ctx, JSValueConst this_val, JSAtom atom) {
     const char *property_name = JS_AtomToCString(ctx, atom);
     SEXP x = reinterpret_cast<SEXP>(JS_GetOpaque(this_val, js_renv_class_id));
     if (!property_name) {
@@ -127,7 +128,13 @@ namespace quickjsr {
     return value;
   }
 
-  static int js_renv_set_property(JSContext *ctx, JSValueConst this_val, JSAtom atom, JSValueConst value, JSValueConst receiver, int flags) {
+  static JSValue js_renv_get_property(JSContext *ctx, JSValueConst this_val, JSAtom atom, JSValueConst receiver) {
+    return ScriptControl::call_from_script(ctx, JS_EXCEPTION, [&] {
+      return get_r_binding(ctx, this_val, atom);
+    });
+  }
+
+  inline int set_r_binding(JSContext *ctx, JSValueConst this_val, JSAtom atom, JSValueConst value) {
     const char *property_name = JS_AtomToCString(ctx, atom);
     if (!property_name) {
       return -1;
@@ -148,6 +155,12 @@ namespace quickjsr {
     UNPROTECT(3);
     JS_FreeCString(ctx, property_name);
     return 0;
+  }
+
+  static int js_renv_set_property(JSContext *ctx, JSValueConst this_val, JSAtom atom, JSValueConst value, JSValueConst receiver, int flags) {
+    return ScriptControl::call_from_script(ctx, -1, [&] {
+      return set_r_binding(ctx, this_val, atom, value);
+    });
   }
 
   static JSClassExoticMethods js_renv_exotic_methods = {

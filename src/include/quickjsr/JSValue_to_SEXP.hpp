@@ -7,6 +7,7 @@
 #include <quickjs-libc.h>
 #include <quickjsr/MaskedTypedArray.hpp>
 #include <quickjsr/RVectorView.hpp>
+#include <quickjsr/ScriptControl.hpp>
 #include <algorithm>
 #include <climits>
 #include <cstdint>
@@ -89,6 +90,34 @@ namespace quickjsr {
     return Mixed;
   }
   SEXP JSValue_to_SEXP(JSContext* ctx, const JSValue& val);
+
+  // Converting an error to text can run JavaScript, and so can itself fail
+  inline std::string js_error_text(JSContext* ctx, JSValueConst value) {
+    const char* text = JS_ToCString(ctx, value);
+    if (!text) {
+      JS_FreeValue(ctx, JS_GetException(ctx));
+      return "<error message unavailable>";
+    }
+    std::string result = text;
+    JS_FreeCString(ctx, text);
+    return result;
+  }
+
+  // Raises the pending JavaScript exception as an R error, or what R raised
+  // while the script ran
+  [[noreturn]] inline void stop_js_exception(JSContext* ctx) {
+    ScriptControl* control = ScriptControl::get(ctx);
+    JSValue exc = JS_GetException(ctx);
+    std::string msg = js_error_text(ctx, exc);
+    if (JS_IsError(exc)) {
+      JSValue stack = JS_GetPropertyStr(ctx, exc, "stack");
+      if (JS_IsString(stack)) msg += "\n" + js_error_text(ctx, stack);
+      JS_FreeValue(ctx, stack);
+    }
+    JS_FreeValue(ctx, exc);
+    if (control) control->rethrow();
+    cpp11::stop("JavaScript Exception: \n" + msg);
+  }
 
   inline SEXP typed_array_sexp(JSContext* ctx, const JSValue& val, int type) {
     size_t offset = 0;
@@ -483,21 +512,7 @@ namespace quickjsr {
 inline SEXP JSValue_to_SEXP(JSContext* ctx, const JSValue& val) {
   switch (JS_VALUE_GET_NORM_TAG(val)) {
     case JS_TAG_EXCEPTION: {
-      JSValue exc = JS_GetException(ctx);
-      const char* res_str = JS_ToCString(ctx, exc);
-      std::string msg = res_str;
-      JS_FreeCString(ctx, res_str);
-      std::string stack = "";
-      if (JS_IsError(exc)) {
-        JSValue stack_val = JS_GetPropertyStr(ctx, exc, "stack");
-        const char* stack_str = JS_ToCString(ctx, stack_val);
-        stack = stack_str;
-        stack = "\n" + stack;
-        JS_FreeCString(ctx, stack_str);
-        JS_FreeValue(ctx, stack_val);
-      }
-      JS_FreeValue(ctx, exc);
-      cpp11::stop("JavaScript Exception: \n" + msg + stack);
+      stop_js_exception(ctx);
     }
     case JS_TAG_NULL: {
       return R_NilValue;
