@@ -209,6 +209,7 @@ namespace quickjsr {
     if (!data) return -1;
     if (index >= static_cast<uint64_t>(Rf_xlength(data->value))) return 0;
     if (desc) {
+      UnlimitedMemory unlimited(ctx);
       desc->flags = JS_PROP_ENUMERABLE;
       if (data->mutable_view) desc->flags |= JS_PROP_WRITABLE;
       desc->value = SEXP_to_JSValue(
@@ -383,6 +384,7 @@ namespace quickjsr {
       JS_GetOpaque2(ctx, this_val, js_rvector_view_class_id)
     );
     if (!data) return JS_EXCEPTION;
+    UnlimitedMemory unlimited(ctx);
     return SEXP_to_JSValue_array(ctx, data->value, true, true);
   }
 

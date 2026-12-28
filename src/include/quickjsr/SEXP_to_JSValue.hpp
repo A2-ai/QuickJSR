@@ -35,6 +35,17 @@ namespace quickjsr {
   inline JSValue SEXP_to_JSValue(JSContext* ctx, const SEXP& x, bool auto_unbox, bool auto_unbox_curr);
   inline JSValue SEXP_to_JSValue(JSContext* ctx, const SEXP& x, bool auto_unbox, bool auto_unbox_curr, int64_t index, bool is_factor = false, bool is_date_class = false);
 
+  // Unlike JS_NewObjectFrom(), this defines the properties rather than setting
+  // them, so a setter that a script added to Object.prototype does not run
+  inline JSValue new_object_from(JSContext* ctx, int64_t count,
+                                 const JSAtom* atoms, const JSValue* values) {
+    JSValue obj = JS_NewObject(ctx);
+    for (int64_t i = 0; i < count; i++) {
+      JS_DefinePropertyValue(ctx, obj, atoms[i], values[i], JS_PROP_C_W_E);
+    }
+    return obj;
+  }
+
   inline JSValue SEXP_to_JSValue_typed_array(JSContext* ctx, const SEXP& x) {
     size_t size = static_cast<size_t>(Rf_xlength(x));
     if (TYPEOF(x) == RAWSXP) {
@@ -208,7 +219,7 @@ namespace quickjsr {
   }
 
   inline JSValue SEXP_to_JSValue_object(JSContext* ctx, const SEXP& x, bool auto_unbox, bool auto_unbox_curr) {
-    // Built via JS_NewObject()+JS_SetPropertyStr() rather than
+    // Built via JS_NewObject()+JS_DefinePropertyValueStr() rather than
     // JS_NewObjectFromStr(): the latter assumes the fresh object's shape is
     // uniquely owned (an assert to that effect is compiled out under
     // -DNDEBUG), but a freshly created empty object's shape is normally
@@ -225,7 +236,11 @@ namespace quickjsr {
     bool is_date_class = Rf_inherits(x, "POSIXct") || Rf_inherits(x, "POSIXt") || Rf_inherits(x, "Date");
     for (int64_t i = 0; i < n; i++) {
       JSValue value = SEXP_to_JSValue(ctx, x, auto_unbox, auto_unbox_curr, i, is_factor, is_date_class);
-      JS_SetPropertyStr(ctx, obj, Rf_translateCharUTF8(STRING_ELT(names, i)), value);
+      // Defined rather than set, as in new_object_from()
+      JS_DefinePropertyValueStr(
+        ctx, obj, Rf_translateCharUTF8(STRING_ELT(names, i)), value,
+        JS_PROP_C_W_E
+      );
     }
     UNPROTECT(1);
     return obj;
@@ -307,7 +322,7 @@ namespace quickjsr {
               nested_factors[j][k], nested_dates[j][k]
             );
           }
-          values[j] = JS_NewObjectFrom(
+          values[j] = new_object_from(
             ctx, nested_count, nested_atoms[j].data(), nested_values[j].data()
           );
         } else {
@@ -321,7 +336,7 @@ namespace quickjsr {
           ctx, Rf_translateCharUTF8(STRING_ELT(row_names, i))
         );
       }
-      rtn_vals[i] = JS_NewObjectFrom(
+      rtn_vals[i] = new_object_from(
         ctx, property_count, property_atoms.data(), values.data()
       );
     }
@@ -377,7 +392,7 @@ namespace quickjsr {
       );
     }
 
-    JSValue result = JS_NewObjectFrom(
+    JSValue result = new_object_from(
       ctx, property_count, atoms.data(), values.data()
     );
     for (JSAtom atom : atoms) JS_FreeAtom(ctx, atom);
@@ -580,7 +595,7 @@ namespace quickjsr {
       return JS_NULL;
     } else {
       JSValue arr = JS_NewArray(ctx);
-      JS_SetPropertyInt64(ctx, arr, 0, JS_NULL);
+      JS_DefinePropertyValueUint32(ctx, arr, 0, JS_NULL, JS_PROP_C_W_E);
       return arr;
     }
   }
@@ -588,6 +603,7 @@ namespace quickjsr {
   inline JSValue SEXP_to_JSValue(JSContext* ctx, const SEXP& x,
                           bool auto_unbox_inp = false,
                           bool auto_unbox = false) {
+    UnlimitedMemory unlimited(ctx);
     if (Rf_inherits(x, "JSCompiledScript")) {
       cpp11::stop("compiled scripts cannot be used as JavaScript values");
     }
