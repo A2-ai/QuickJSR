@@ -45,3 +45,28 @@ expect_error(jsc$call("callf", function() stop("boom")), "boom")
 
 # The engine remains usable after a trapped callback error
 expect_equal(jsc$call("applyN", function(x) x, 3L), 3)
+
+# Regression for errors raised while converting a callback's arguments or its
+# result. They unwound through the QuickJS C stack, so the engine kept a stale
+# frame and a later JavaScript error crashed R.
+survives <- function(pattern, code) {
+  expect_error(code, pattern)
+  for (i in 1:20) try(jsc$source(code = "null.x"), silent = TRUE)
+  expect_equal(jsc$call("applyN", function(x) x, 3L), 3)
+}
+jsc$source(code = "const bad = { get a() { throw new Error('bad getter'); } };
+  function passBad(f) { try { return f(bad); } catch (e) { return 'caught'; } }
+  function setBad(env) { env.x = bad; }
+  function getValue(env) { return env.value; }")
+env <- new.env()
+env$value <- 1i
+survives("bad getter", jsc$call("passBad", function(x) 1))
+survives("type complex", jsc$call("callf", function() 1i))
+survives("bad getter", jsc$call("setBad", env))
+survives("type complex", jsc$call("getValue", env))
+
+# An error that cannot be turned into text is still an R error
+expect_error(
+  jsc$source(code = "throw { toString() { throw new Error('no text'); } }"),
+  "error message unavailable"
+)

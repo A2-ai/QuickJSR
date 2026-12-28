@@ -18,6 +18,7 @@ struct QjsRuntimeContext {
   JSRuntime* rt;
   bool has_std_handlers;
   std::unordered_map<std::string, std::vector<JSAtom>> property_paths;
+  quickjsr::ScriptControl control;
 
   const std::vector<JSAtom>* path_atoms(std::string_view name) {
     auto [entry, inserted] = property_paths.try_emplace(std::string(name));
@@ -93,6 +94,7 @@ struct ScopedRuntime {
 struct JsonRuntimeContext {
   JSRuntime* rt = nullptr;
   JSContext* ctx = nullptr;
+  quickjsr::ScriptControl control;
 
   ~JsonRuntimeContext() {
     if (ctx) JS_FreeContext(ctx);
@@ -114,6 +116,7 @@ JsonRuntimeContext& json_runtime_context() {
     state.rt = nullptr;
     cpp11::stop("Could not create QuickJS context");
   }
+  state.control.attach(state.ctx);
   return state;
 }
 
@@ -222,8 +225,9 @@ extern "C" {
     JSContext* ctx = quickjsr::JS_NewProfileContext(rt, profile);
     guard.ctx = ctx;
     if (!ctx) cpp11::stop("Could not create QuickJS context");
-    ContextXPtr handle(new QjsRuntimeContext{ctx, rt, has_std_handlers, {}});
+    ContextXPtr handle(new QjsRuntimeContext{ctx, rt, has_std_handlers, {}, {}});
     guard.release();
+    handle->control.attach(ctx);
 
     return cpp11::as_sexp(handle);
     END_CPP11
@@ -506,12 +510,14 @@ extern "C" {
   SEXP qjs_eval_(SEXP eval_string_) {
     BEGIN_CPP11
     const char* eval_string = Rf_translateCharUTF8(STRING_ELT(eval_string_, 0));
+    quickjsr::ScriptControl control;
     JSRuntime* rt = quickjsr::JS_NewCustomRuntime(-1);
     if (!rt) cpp11::stop("Could not create QuickJS runtime");
     ScopedRuntime guard{rt, nullptr, true};
     JSContext* rt_ctx = quickjsr::JS_NewCustomContext(rt);
     guard.ctx = rt_ctx;
     if (!rt_ctx) cpp11::stop("Could not create QuickJS context");
+    control.attach(rt_ctx);
 
     ScopedJSValue value(
       rt_ctx,

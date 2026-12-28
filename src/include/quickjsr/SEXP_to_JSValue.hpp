@@ -7,6 +7,7 @@
 #include <quickjsr/JSValueRef.hpp>
 #include <quickjsr/MaskedTypedArray.hpp>
 #include <quickjsr/RVectorView.hpp>
+#include <quickjsr/ScriptControl.hpp>
 #include <cpp11.hpp>
 #include <quickjs-libc.h>
 #include <algorithm>
@@ -383,8 +384,8 @@ namespace quickjsr {
     return result;
   }
 
-  static JSValue js_fun_static(JSContext* ctx, JSValueConst this_val, int argc,
-                                JSValueConst* argv, int magic, JSValue* data) {
+  inline JSValue call_r_function(JSContext* ctx, int argc, JSValueConst* argv,
+                                 JSValue* data) {
     // data[0] is owned by the enclosing JSCFunctionDataRecord (freed once,
     // when the function object itself is finalized) and merely borrowed for
     // the duration of this call; it must not be freed here. Freeing it on
@@ -418,6 +419,13 @@ namespace quickjsr {
     JSValue value = SEXP_to_JSValue(ctx, result, true, true);
     UNPROTECT(call_protections + 1);
     return value;
+  }
+
+  static JSValue js_fun_static(JSContext* ctx, JSValueConst this_val, int argc,
+                                JSValueConst* argv, int magic, JSValue* data) {
+    return ScriptControl::call_from_script(ctx, JS_EXCEPTION, [&] {
+      return call_r_function(ctx, argc, argv, data);
+    });
   }
 
   inline JSValue SEXP_to_JSValue_function(JSContext* ctx, const SEXP& x,
