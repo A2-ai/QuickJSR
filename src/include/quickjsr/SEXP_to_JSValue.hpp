@@ -620,7 +620,7 @@ namespace quickjsr {
       return SEXP_to_JSValue_matrix(ctx, x, auto_unbox_inp, auto_unbox_curr);
     }
     if (Rf_isVectorAtomic(x) || Rf_isArray(x)) {
-      if (Rf_xlength(x) > 1 || !auto_unbox_curr || Rf_isArray(x)) {
+      if (Rf_xlength(x) != 1 || !auto_unbox_curr || Rf_isArray(x)) {
         return SEXP_to_JSValue_array(ctx, x, auto_unbox_inp, auto_unbox_curr);
       }
     }
