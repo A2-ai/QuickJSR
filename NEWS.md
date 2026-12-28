@@ -1,3 +1,6 @@
+# QuickJSR (development version)
+  * Pass empty vectors to JavaScript as empty arrays, instead of reading past their end
+
 # QuickJSR 1.11.0
   * Update bundled QuickJS-NG engine to v0.16.2 (see https://github.com/quickjs-ng/quickjs/releases/tag/v0.16.2 for release notes)
   * Properly divert logging and IO through R interfaces
